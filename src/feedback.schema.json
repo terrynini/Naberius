@@ -1,0 +1,30 @@
+{
+  "type": "object",
+  "properties": {
+    "edits": {
+      "type": "array",
+      "description": "Non-overlapping changes to the original writing. Return [] if it needs no changes.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "original": {
+            "type": "string",
+            "description": "A nonempty exact quote that occurs only once in the original writing."
+          },
+          "replacement": {
+            "type": "string",
+            "description": "The corrected phrase, including any unchanged context needed for a unique match."
+          }
+        },
+        "required": ["original", "replacement"],
+        "additionalProperties": false
+      }
+    },
+    "tip": {
+      "type": "string",
+      "description": "One spoken explanation of a change, or a specific compliment for no edits. Address the writer as Master once. Omit the opening."
+    }
+  },
+  "required": ["edits", "tip"],
+  "additionalProperties": false
+}
