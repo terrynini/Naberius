@@ -17,14 +17,18 @@ prompt goes to Codex unchanged.
 
 ## Animated desktop notifications
 
-Watch the amber **Correction** play first. The green **Praise** above it
-switches from **NEXT** to **PLAY** when its turn comes. Both portraits blink,
-but only the speaking crane moves its beak and lights up the level meter.
+Naberius needs two cranes to explain a verb. To praise a single word,
+he calls in all nineteen legions.
 
-![Naberius speaks a correction about “two lights flicker,” then praises the deadline “by dawn.” The two notifications take turns animating.](docs/naberius-notifications.gif)
+![Naberius explains “One crane takes off. Two cranes take off.” Then he praises “push” and imagines nineteen legions leaning into it.](docs/naberius-notifications.gif)
 
-[Download the 10-second demo with sound (MP4)](docs/naberius-notifications.mp4?raw=true)
-or select **Test cue** in the viewer to hear Naberius on your computer.
+The amber **Correction** speaks first. Watch the green **Praise** above it
+switch from **NEXT** to **PLAY**. Both cranes blink. Only the speaker moves
+its beak and lights up the meter.
+
+[Hear all four tips in Naberius’s voice (MP4, 31 seconds)](docs/naberius-notifications.mp4?raw=true)
+or select **Test cue** in the viewer for a greeting. The demos keep both
+notifications visible a little longer so you can read along.
 
 <details>
 <summary>See the No tip and Test cue notifications</summary>
@@ -120,9 +124,10 @@ Naberius calls you [Master](#why-naberius-calls-you-master). He explains one
 change in plain English or points out what makes your words work. The suggested
 wording stays in your own voice. His personality comes through in the spoken tip.
 
-> **Careful.** Use “has” with “she”, Master. I have nineteen legions. She has my chair.
+Try sending `She have my chair.` Naberius might suggest `She has my chair.`
+and take the loss personally.
 
-> **Bravo!** “By dawn” gives me a deadline, Master. All nineteen legions are already moving.
+![Naberius teaches “has” with “I have nineteen legions. She has my chair.” Then he praises the eerie calm of “test sentence” and circles a locked door.](docs/naberius-chair-and-door.gif)
 
 ### How notifications work
 
