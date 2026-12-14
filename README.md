@@ -2,14 +2,38 @@
 
 # Naberius
 
-Naberius gives separate writing feedback for each prompt that you send in local Codex.
-It keeps the original prompt, a suggested version, and a writing tip.
-The viewer highlights removed words in soft red and underlines additions in green.
+Naberius is a writing tutor for local Codex. Send a prompt and a crowned black
+crane reads you a short tip in a separate desktop notification. Your original
+prompt goes to Codex unchanged.
 
-![Naberius showing a correction with sample writing side by side](docs/naberius-viewer.png)
+## Animated desktop notifications
 
-Explore the [review workflow](docs/workflow.md) with a flowchart,
-an ASCII diagram and an [offline walkthrough](docs/naberius-workflow.html).
+Watch the amber **Correction** play first. The green **Praise** above it
+switches from **NEXT** to **PLAY** when its turn comes. Both portraits blink,
+but only the speaking crane moves its beak and lights up the level meter.
+
+![Naberius speaks a correction about “two lights flicker,” then praises the deadline “by dawn.” The two notifications take turns animating.](docs/naberius-notifications.gif)
+
+[Download the 10-second demo with sound (MP4)](docs/naberius-notifications.mp4?raw=true)
+or select **Test cue** in the viewer to hear Naberius on your computer.
+
+<details>
+<summary>See the No tip and Test cue notifications</summary>
+
+**No tip** appears when a saved review has no usable feedback. Naberius
+speaks a fallback line and leaves the saved review unchanged.
+
+![Blue No tip notification with the message “No tip came through, Master. I sent one knock down the line. Two came back.”](docs/naberius-no-tip.png)
+
+**Test cue** plays a greeting without adding a history entry. This is the
+only popup with a **Dismiss** button.
+
+![Purple Test cue notification with the spoken greeting, audio meter and Dismiss button](docs/naberius-test-cue.png)
+
+</details>
+
+[Install Naberius](#install) · [Read your history](#read-your-history) ·
+[Review workflow](docs/workflow.md) · [Offline walkthrough](docs/naberius-workflow.html)
 
 ## Requirements
 
@@ -91,13 +115,16 @@ wording stays in your own voice. His personality comes through in the spoken tip
 
 > **Bravo!** “By dawn” gives me a deadline, Master. All nineteen legions are already moving.
 
-The popup shows a green check mark for **PRAISE**, an amber warning triangle
-for **CORRECTION**, and a blue speech bubble for **NO TIP**. The first popup
-appears when playback starts. While Naberius speaks, the next tip appears
-above it with a **NEXT** label if there is room. It switches to **PLAY**
-when its voice starts. If audio fails, the popup still shows the text with
-a **MUTE** label. Praise opens with a quick “Bravo!”
-and corrections with a slower “Careful.” The rest plays at the usual speed.
+### How notifications work
+
+The first popup appears when playback starts. If another tip arrives while
+Naberius speaks, you can read it early in the **NEXT** popup. If the screen
+is full, the next tip waits for space. Alerts speak in order and stay visible
+for at least ten seconds from playback start, longer if needed. If audio
+fails, the message remains readable with a **MUTE** label.
+
+Praise opens with a quick “Bravo!” and corrections with a slower “Careful.”
+The rest plays at the usual speed.
 Naberius adds the opening locally. An empty edit list earns praise. A verified
 change gets a correction, followed by the model’s explanation.
 Older entries get the same labels and spoken openings when you replay them.
@@ -109,17 +136,14 @@ If an older response is missing its tip label, Naberius can recover a clearly ma
 and popup show the same short message Naberius speaks. Select **Speak message**
 to replay it. The message stays out of the saved feedback and the copyable rewrite.
 Select **Speak praise** or **Speak correction** to replay the selected alert.
-Select **Test cue** to hear the fixed phrase and see a purple **TEST CUE**
-popup with a speaker icon, animated portrait, and voice level meter.
-It waits its turn in the speech queue and leaves your history unchanged.
+
 Click anywhere on a **Praise**, **Correction**, or **No tip** popup to dismiss it.
-The test cue has **Dismiss** and **×** buttons.
+The test cue has **Dismiss** and **×** buttons. Dismissing a queued tip
+before its turn skips its speech.
+
 The popup looks like an old horror broadcast. A scan line rolls across the
-crane while the tape counter ticks. Naberius blinks every few seconds.
-Only the speaking portrait moves its bill. Alerts stack with a gap and speak
-one at a time in the order they were saved. Each stays up for at least ten
-seconds from playback start and through longer lines. When the screen fills
-up, the next alert waits for space before starting its voice.
+crane while the tape counter ticks. On Windows, the beak and meter follow
+the [playback position](#portable-voice-cue) of the spoken tip.
 The portrait, lettering and waveform are original artwork drawn in
 [`naberius_alert.py`](src/naberius_alert.py) with Tkinter.
 Naberius avoids em dashes in its feedback.
@@ -153,6 +177,10 @@ or see the [1916 edition on Project Gutenberg](https://www.gutenberg.org/ebooks/
 Open **Naberius** from the Desktop shortcut with the crowned crane icon.
 The viewer keeps the channel 24 artwork still and uses warm text on charcoal.
 Select a row to see the tip above the original and suggested wording.
+Removed words appear in soft red and additions are underlined in green.
+
+![Naberius showing a correction with sample writing side by side](docs/naberius-viewer.png)
+
 Use the **ID** column to refer to an entry by its permanent number, such as **#42**.
 IDs stay the same after refreshes and deletions.
 For older suggestions that match just a quotation, the viewer can restore the
