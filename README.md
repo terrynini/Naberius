@@ -6,6 +6,15 @@ Naberius is a writing tutor for local Codex. Send a prompt and a crowned black
 crane reads you a short tip in a separate desktop notification. Your original
 prompt goes to Codex unchanged.
 
+> (24.) NABERIUS.—The Twenty-fourth Spirit is Naberius. He is a most
+> valiant Marquis, and showeth in the form of a Black Crane fluttering about
+> the Circle, and when he speaketh it is with a hoarse voice. He maketh
+> men cunning in all Arts and Sciences, but especially in the Art of Rhetoric.
+> He restoreth lost Dignities and Honours. He governeth 19 Legions of
+> Spirits. His Seal is this, which is to be worn, etc.
+>
+> [*The Book of the Goetia of Solomon the King*, entry 24, “Naberius” (1904, p. 18)](https://aleistercrowleytimeline.com/Publications/Crowley/Books/Goetia/Goetia-Scan.pdf#page=32)
+
 ## Animated desktop notifications
 
 Watch the amber **Correction** play first. The green **Praise** above it
