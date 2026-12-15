@@ -20,11 +20,16 @@
         "additionalProperties": false
       }
     },
+    "category": {
+      "type": ["string", "null"],
+      "enum": ["grammar", "spelling", "punctuation", "word_choice", null],
+      "description": "The primary correction explained in the tip. Punctuation includes capitalization. Use null for no edits."
+    },
     "tip": {
       "type": "string",
       "description": "One spoken explanation of a change, or a specific compliment for no edits. Address the writer as Master once. Omit the opening."
     }
   },
-  "required": ["edits", "tip"],
+  "required": ["edits", "category", "tip"],
   "additionalProperties": false
 }

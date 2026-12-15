@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -67,6 +68,116 @@ class StoreTests(unittest.TestCase):
         store.ROOT = self.old_root
         store.DB_PATH = self.old_path
         self.temp.cleanup()
+
+    def test_statistics_use_local_dates_and_the_same_verdict_as_history(self):
+        first = "2024-02-29T23:59:00+00:00"
+        second = "2024-03-03T01:00:00+00:00"
+        day = datetime.fromisoformat(first).astimezone().date()
+        later = datetime.fromisoformat(second).astimezone().date()
+        with closing(store.connect()) as db:
+            empty, daily = store.review_statistics(db)
+            self.assertEqual(empty.prompts, 0)
+            self.assertIsNone(empty.correct_rate)
+            self.assertFalse(daily)
+            db.executemany(
+                "INSERT INTO feedback (created_utc, original_text, suggestion, tip, mode, feedback, result_file)"
+                " VALUES (?, ?, ?, ?, 'CLI', 'Demo', 'demo.md')",
+                [(first, " A crane. ", "A crane.", "A clear image."),
+                 (first, "It go.", "It goes.", "Bravo! Perfect."),
+                 (second, "A crane.", "A crane.", ""),
+                 ("bad date", "It flies.", "It flies.", "Bravo! Very clear.")])
+            changes = db.total_changes
+            totals, daily = store.review_statistics(db)
+            self.assertEqual(db.total_changes, changes)
+            self.assertEqual(totals, store.ReviewCounts(praise=2, corrections=1, no_tip=1))
+            self.assertEqual(totals.prompts, 4)
+            self.assertAlmostEqual(totals.correct_rate, 2 / 3)
+            self.assertEqual(daily[day].correct_rate, 0.5)
+            self.assertEqual(daily[later].prompts, 1)
+            self.assertIsNone(daily[later].correct_rate)
+
+    def test_statistics_include_reviews_beyond_the_list_limit(self):
+        with closing(store.connect()) as db:
+            db.executemany(
+                "INSERT INTO feedback (created_utc, original_text, suggestion, tip, mode, feedback, result_file)"
+                " VALUES ('2026-01-02T09:00:00Z', 'A', ?, 'Good.', 'API', 'Demo', 'demo.md')",
+                [("B",)] + [("A",)] * 500)
+            totals, daily = store.review_statistics(db)
+            self.assertEqual(totals.prompts, 501)
+            self.assertEqual(totals.corrections, 1)
+            self.assertEqual(totals.correct_rate, 500 / 501)
+            self.assertEqual(next(iter(daily.values())), totals)
+
+    def test_primary_category_counts_each_review_once_and_skips_legacy_and_praise(self):
+        def submit(edits, category):
+            reply = dict(edits=edits, tip="A short lesson, Master.", category=category)
+            return store.save_review(dict(original_text="A crane fly", review_format="edits-v2",
+                                          response=json.dumps(reply), mode="API", result_file="sample.md"))
+
+        edits = [{"original": "fly", "replacement": "flies."}]
+        for bad in (None, "better_wording", "typo", ["grammar"], "'; DROP TABLE feedback; --"):
+            self.assertTrue(submit(edits, bad)["retry"])
+        self.assertTrue(submit([], "grammar")["retry"])
+        missing = dict(original_text="Hi", review_format="edits-v2", response='{"edits":[],"tip":"Great!"}')
+        self.assertTrue(store.save_review(missing)["retry"])
+        self.assertFalse(store.DB_PATH.exists())
+        saved = submit(edits, "grammar")
+        self.assertIn("Bravo!", submit([], None)["feedback"])
+        self._review("The crane fly.", [{"original": "fly", "replacement": "flies"}], "Try flies, Master.")
+        with closing(store.connect()) as db:
+            totals, daily = store.review_statistics(db)
+            self.assertEqual((totals.praise, totals.corrections), (1, 2))
+            self.assertEqual(totals.categories, {"grammar": 1})
+            self.assertEqual(sum(d.categories.total() for d in daily.values()), 1)
+            self.assertEqual([r[0] for r in db.execute("SELECT category FROM feedback ORDER BY id")],
+                             ["grammar", None, None])
+        store.delete_feedback(saved["id"])
+        with closing(store.connect()) as db:
+            self.assertFalse(store.review_statistics(db)[0].categories)
+
+    def test_categorized_reviews_retry_clear_mismatches_without_persisting_them(self):
+        cases = [
+            ("change the icon. Leave the color alone.", "Change the icon.", "punctuation",
+             "Start with a capital letter, Master.", "every sentence"),
+            ("Do not change the font.", "Change the font.", "grammar", "Use change, Master.", "negation"),
+            ("Please check the door of the car.", "Please check the car door.", "word_choice",
+             "Car door is shorter, Master.", "style preferences"),
+            ("It fly.", "It flies.", "spelling", "Add a comma after the greeting, Master.", "punctuation"),
+            ("It fly.", "It flies.", "grammar", 'Use "goes" with it, Master.', "actual corrected wording"),
+            ("It fly.", "It fly.", None, "Beautiful work, Master.", "subject and verb"),
+            ("It flies.", "It flies.", None, "Master, replace the first word.", "praise"),
+        ]
+        for source, changed, category, tip, reason in cases:
+            with self.subTest(reason=reason):
+                edits = [] if source == changed else [dict(original=source, replacement=changed)]
+                reply = dict(edits=edits, category=category, tip=tip)
+                result = store.save_review(dict(original_text=source, review_format="edits-v2",
+                                                response=json.dumps(reply), mode="API", result_file="sample.md"))
+                self.assertTrue(result["retry"])
+                self.assertIn(reason, result["reason"])
+        self.assertFalse(store.DB_PATH.exists())
+
+    def test_consistency_checks_leave_quotes_contractions_and_valid_examples_alone(self):
+        for source in ('He wrote "It fly." twice.', "Let it fly.", "Does it fly?", "If it were up to me."):
+            store._check_lesson(source, source, "Your rhythm woke the legions, Master.", None)
+        store._check_lesson("I dont fly.", "I don't fly.", "Add an apostrophe, Master.", "punctuation")
+        store._check_lesson("Please Master.", "Please, Master.", "Add a comma before Master.", "punctuation")
+        store._check_lesson("It fly.", "It flies.", 'Use "flies" here, Master. I fly alone.', "grammar")
+        store._check_lesson("It fly here.", "It flies here.", 'Use "flies," Master. I fly alone.', "grammar")
+        store._check_lesson("We dont fly.", "We don't fly.", 'Use "don’t," Master.', "spelling")
+        with self.assertRaises(store.InvalidReview):
+            store._check_lesson("It go.", "It goes.", 'Use "go," Master.', "grammar")
+
+    def test_repeated_words_in_a_request_keep_the_quoted_examples(self):
+        original = 'can you suggest some topic for birds? for example, "cranes". we can start there.'
+        with self.assertRaisesRegex(store.InvalidReview, "Ambiguous match"):
+            store.apply_edits(original, [{"original": "can", "replacement": "Can"}])
+        edits = [{"original": "can you", "replacement": "Can you"},
+                 {"original": "some topic", "replacement": "some topics"},
+                 {"original": "for example", "replacement": "For example"},
+                 {"original": "we can", "replacement": "We can"}]
+        self.assertEqual(store.apply_edits(original, edits),
+                         'Can you suggest some topics for birds? For example, "cranes". We can start there.')
 
     def _review(self, source, edits, tip):
         return store.save_review(dict(original_text=source, review_format="edits-v1",
@@ -285,9 +396,10 @@ class StoreTests(unittest.TestCase):
         connection.close()
 
         connection = store.connect()
-        row = connection.execute("SELECT original_text, suggestion, tip FROM feedback").fetchone()
+        row = connection.execute("SELECT original_text, suggestion, tip, category FROM feedback").fetchone()
         connection.close()
         self.assertEqual(row["original_text"], "He go.")
+        self.assertIsNone(row["category"])
         self.assertEqual(row["suggestion"], "He goes.")
         self.assertEqual(row["tip"], "Use goes with he.")
 

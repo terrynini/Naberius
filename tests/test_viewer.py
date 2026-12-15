@@ -1,10 +1,13 @@
 """Check the viewer and popup without using the real history, clipboard or speaker."""
 
+import gc
 import runpy
 import sys
 import tempfile
 import tkinter as tk
 import unittest
+from contextlib import closing
+from datetime import date, timedelta
 from pathlib import Path
 from threading import Event
 from unittest.mock import Mock, patch
@@ -13,6 +16,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SRC))
 import naberius_store as store
 import naberius_settings as settings
+import naberius_panels as panels
 import voice
 
 Viewer = runpy.run_path(str(SRC / "viewer.pyw"))["NaberiusViewer"]
@@ -20,6 +24,8 @@ Viewer = runpy.run_path(str(SRC / "viewer.pyw"))["NaberiusViewer"]
 
 class ViewerTests(unittest.TestCase):
     def setUp(self):
+        # Finalize the previous window's Tk objects here, before a speech thread can collect them.
+        gc.collect()
         try:
             root = tk.Tk()
         except tk.TclError as error:
@@ -32,7 +38,6 @@ class ViewerTests(unittest.TestCase):
             for timer in root.tk.splitlist(root.tk.call("after", "info")):
                 root.tk.call("after", "cancel", timer)
 
-        self.addCleanup(close_window)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
@@ -42,6 +47,8 @@ class ViewerTests(unittest.TestCase):
         preferences = patch.multiple(settings, ROOT=folder, environment_source=lambda: None)
         preferences.start()
         self.addCleanup(preferences.stop)
+        # Run Tk destroy callbacks while the temporary paths still apply.
+        self.addCleanup(close_window)
         with patch.object(tk, "Tk", return_value=root):
             self.viewer = Viewer(False, None, None)
         self.original = "  A crane fly.\r\n\tCafé. " + ("Quiet. " * 20) + "\n"
@@ -241,12 +248,393 @@ class ViewerTests(unittest.TestCase):
             append.assert_called_with(self.suggestion)
             self.assertIn("Suggested wording copied", viewer.status.get())
 
+    def test_long_line_wrapping_preserves_both_copy_buttons_and_keyboard_selection(self):
+        viewer = self.viewer
+        original = "\t" + ("Quiet café. " * 400) + "fly." + ("\U0001f426" * 3600) + "\r\n\n"
+        suggestion = original.replace("fly.", "flies.")
+        viewer.show_diff(original, suggestion)
+        with patch.object(viewer, "copy_text") as copy:
+            for body, full, button in ((viewer.original, original, viewer.copy_original_button),
+                                       (viewer.suggestion, suggestion, viewer.copy_suggestion_button)):
+                self.assertTrue(body.tag_ranges("layout"))
+                button.invoke()
+                self.assertEqual(copy.call_args.args[0], full)
+                body.tag_add("sel", "1.1", "end-3c")
+                self.assertEqual(viewer._copy_selection(Mock(widget=body)), "break")
+                self.assertEqual(copy.call_args.args[0], full[1:-2])
+
+    def test_one_diff_per_selection_even_when_tree_changes_and_tk_events_arrive(self):
+        viewer = self.viewer
+        with patch.object(viewer, "show_diff", wraps=viewer.show_diff) as diff:
+            self._seed_history()
+            viewer.root.update()
+            viewer.show_selected()
+            self.assertEqual(diff.call_count, 1)
+            viewer.listing.selection_set("2")
+            viewer.root.update()
+            viewer.refresh()
+            viewer.root.update()
+            self.assertEqual(diff.call_count, 2)
+
     def _seed_history(self):
         for i in range(1, 6):
             store.save(dict(original_text=f"Line {i}", feedback=f"Better wording: Line {i}\nTip: Bravo! Clear.",
                             mode="CLI", result_file=f"sample-{i}.md"))
         self.viewer.last_seen_id = self.viewer.latest_id()
         self.viewer.refresh(select_latest=True)
+
+    def test_statistics_follow_new_reviews_and_deletions_without_changing_the_tab(self):
+        viewer = self.viewer
+        root, stats = viewer.root, viewer.stats
+        root.attributes("-alpha", 0)
+        root.deiconify()
+        viewer.tabs.select(stats)
+        root.update()
+        self.assertEqual(stats.values[1].cget("text"), "N/A")
+        self.assertFalse(stats.daily)
+        for suggestion, tip in (("It flies.", "Bravo! Good."), ("It flew.", "Careful. Past tense."), ("", "")):
+            store.save(dict(original_text="It flies.", feedback="Demo", mode="CLI", result_file="test.md"),
+                       parsed=(suggestion, tip))
+        with patch.object(viewer, "queue_alert") as notify:
+            viewer.read_new_reviews()
+            self.assertEqual(notify.call_count, 3)
+        self.assertEqual(viewer.tabs.select(), str(stats))
+        self.assertEqual(stats.total.prompts, 3)
+        self.assertEqual(stats.values[1].cget("text"), "50.0%")
+        self.assertEqual(stats.daily[date.today()].no_tip, 1)
+        self.assertIn("3 prompts", stats.detail.cget("text"))
+        stats.metric.set("rate")
+        stats.draw()
+        canvas = stats.grid_view
+        self.assertIn("50.0%", [canvas.itemcget(item, "text") for item in canvas.find_all()
+                                if canvas.type(item) == "text"])
+        viewer.tabs.select(viewer.page)
+        root.update()
+        viewer.listing.selection_set("2")
+        with patch("tkinter.messagebox.askyesno", return_value=True):
+            viewer.delete_selected()
+        selection = viewer.listing.selection()
+        viewer.tabs.select(stats)
+        root.update()
+        self.assertEqual(stats.values[1].cget("text"), "100.0%")
+        self.assertEqual(stats.total.prompts, 2)
+        self.assertEqual(viewer.listing.selection(), selection)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows title-bar icons")
+    def test_crane_icon_is_explicit_on_popups_including_transient_dialogs(self):
+        viewer = self.viewer
+        viewer.root.attributes("-alpha", 0)
+        viewer.root.deiconify()
+        viewer.root.update()
+        expected = str(SRC / "naberius.ico")
+        with patch.object(tk.Toplevel, "iconbitmap", autospec=True) as icon, \
+                patch.object(viewer, "stack_alerts"):
+            viewer.history_tools.find()
+            dialog = viewer.history_tools.dialog
+            icon.assert_called_with(dialog, expected)
+            dialog.destroy()
+            viewer.show_activity()
+            icon.assert_called_with(viewer.activity, expected)
+            viewer.activity.destroy()
+            quiz = panels.PracticeWindow(viewer, [(1, "It go.", "It goes.", 1, "A tip.")])
+            icon.assert_called_with(quiz, expected)
+            quiz.destroy()
+            viewer.queue_alert()
+            alert = next(iter(viewer.alerts))
+            icon.assert_called_with(alert, expected)
+            alert.destroy()
+            viewer.open_settings()
+            with patch.object(settings, "read_report", return_value="Test"):
+                viewer.settings_page.show_report()
+            report = next(w for w in viewer.settings_page.winfo_children() if isinstance(w, tk.Toplevel))
+            icon.assert_called_with(report, expected)
+            report.destroy()
+
+    def test_history_shows_categories_on_corrections_and_reflows_with_window_width(self):
+        viewer, root = self.viewer, self.viewer.root
+        root.attributes("-alpha", 0)
+        root.geometry(f"{viewer.px(1120)}x{viewer.px(660)}")
+        root.deiconify()
+        data = dict(original_text="It fly.", feedback="Demo", mode="CLI fallback", result_file="test.md")
+        for key in (*store.CATEGORIES, None):
+            store.save(data, parsed=("It flies.", "Careful. One crane flies."), category=key)
+        store.save(data, parsed=("It fly.", "Bravo! Good."), category="grammar")
+        store.save(data, parsed=("", ""))
+        viewer.last_seen_id = viewer.latest_id()
+        viewer.refresh(select_latest=True)
+        root.update()
+        listing = viewer.listing
+        self.assertEqual(listing.heading("category", "text"), "CATEGORY")
+        self.assertIn("category", listing["displaycolumns"])
+        self.assertIn("time", listing["displaycolumns"])
+        for i, name in enumerate((*store.CATEGORIES.values(), "Uncategorized", "", ""), 1):
+            self.assertEqual(listing.set(str(i), "category"), name)
+        listing.selection_set("3")
+        listing.focus("3")
+        root.geometry(f"{viewer.px(720)}x{viewer.px(420)}")
+        root.update()
+        viewer._text_size(12)
+        root.update()
+        self.assertEqual(tuple(listing["displaycolumns"]), ("id", "category", "preview"))
+        self.assertGreaterEqual(listing.column("category", "width"),
+                                viewer.list_font.measure(store.CATEGORIES["punctuation"]) + viewer.px(20))
+        self.assertIn(listing.set("3", "time"), viewer.row_metadata.cget("text"))
+        self.assertIn("CLI fallback", viewer.row_metadata.cget("text"))
+        self.assertTrue(viewer.row_metadata.winfo_ismapped())
+        listing.selection_add("2")
+        root.update()
+        self.assertFalse(viewer.row_metadata.winfo_ismapped())
+        listing.selection_set("3")
+        viewer._text_size(0)
+        root.geometry(f"{viewer.px(1120)}x{viewer.px(660)}")
+        root.update()
+        self.assertIn("mode", listing["displaycolumns"])
+        self.assertFalse(viewer.row_metadata.winfo_ismapped())
+        self.assertEqual(listing.selection(), ("3",))
+
+    def test_category_breakdown_for_month_all_time_and_uncategorized_reviews(self):
+        viewer = self.viewer
+        root, stats = viewer.root, viewer.stats
+        root.attributes("-alpha", 0)
+        root.geometry(f"{viewer.px(720)}x{viewer.px(420)}")
+        root.deiconify()
+        for category in ("grammar", "spelling", "grammar", "punctuation", "word_choice", None):
+            store.save(dict(original_text="It go.", feedback="Demo", mode="CLI", result_file="test.md"),
+                       parsed=("It goes.", "Careful. Use goes, Master."), category=category)
+        viewer.last_seen_id = viewer.latest_id()
+        viewer.refresh(select_latest=True)
+        viewer.listing.selection_set("4")
+        viewer.show_selected()
+        self.assertTrue(any(viewer.badge.itemcget(item, "text") == store.CATEGORIES["punctuation"]
+                            for item in viewer.badge.find_all() if viewer.badge.type(item) == "text"))
+        viewer.tabs.select(stats)
+        root.update()
+        stats.metric.set("categories")
+        stats.draw()
+        self.assertIn("5 of 6", stats.detail.cget("text"))
+        self.assertFalse(stats.cells)
+        labels = [stats.grid_view.itemcget(item, "text") for item in stats.grid_view.find_all()
+                  if stats.grid_view.type(item) == "text"]
+        self.assertTrue(set(store.CATEGORIES.values()).issubset(labels))
+        self.assertIn("40.0%", labels)
+        stats.previous.invoke()
+        self.assertIn("No corrections", stats.detail.cget("text"))
+        stats.period.invoke()
+        self.assertIn("5 of 6", stats.detail.cget("text"))
+        self.assertTrue(stats.previous.instate(["disabled"]))
+        stats.metric.set("prompts")
+        stats.draw()
+        self.assertTrue(stats.cells)
+        self.assertFalse(stats.all_time)
+
+    def test_open_menu_never_rates_a_newly_selected_row(self):
+        self._seed_history()
+        viewer = self.viewer
+        viewer.history_tools._capture_target()
+        viewer.listing.selection_set("4")
+        viewer.show_selected()
+        viewer.history_tools.rate("disputed")
+        with closing(store.connect()) as db:
+            self.assertEqual(db.execute("SELECT count(rating) FROM feedback").fetchone()[0], 0)
+
+    def test_narrow_window_large_type_keeps_first_line_and_fits_only_visible_previews(self):
+        viewer = self.viewer
+        viewer.root.attributes("-alpha", 0)
+        viewer.root.geometry(f"{viewer.px(720)}x{viewer.px(420)}")
+        viewer.root.deiconify()
+        line = "A crane " * 30
+        with closing(store.connect()) as db, db:
+            db.executemany(
+                """INSERT INTO feedback(created_utc, original_text, suggestion, feedback, tip, mode,
+                                       result_file, verdict, category)
+                   VALUES ('2026-08-01', ?, ?, 'Test', ?, 'CLI', 'demo.md', 'CORRECTION', 'punctuation')""",
+                [(line, line + ".", "Careful. " + "Add a period. " * 8)] * 501,
+            )
+        viewer.last_seen_id = viewer.latest_id()
+        viewer.refresh(select_latest=True)
+        viewer.root.update()
+        viewer._text_size(12)
+        viewer.root.update()
+        self.assertEqual(viewer.reading_size, 24)
+        for body in (viewer.original, viewer.suggestion):
+            bbox = body.dlineinfo("1.0")
+            self.assertIsNotNone(bbox)
+            self.assertLessEqual(bbox[1] + bbox[3], body.winfo_height())
+        viewer.listing.see("2")
+        viewer.root.update()
+        viewer._fit_previews()
+        first, last = viewer.preview_range
+        self.assertLess(last - first, 20)
+        self.assertTrue(viewer.listing.set("2", "preview").endswith("…"))
+        viewer.history_tools.next.invoke()
+        self.assertEqual(viewer.listing.get_children(), ("1",))
+
+    def test_find_id_invalid_dates_and_clear_filter(self):
+        viewer = self.viewer
+        self._seed_history()
+        with patch.object(tk.Toplevel, "deiconify"):
+            viewer.history_tools.find()
+            dialog = viewer.history_tools.dialog
+            dialog.query.insert(0, "#2")
+            dialog.start.insert(0, "2026-02-30")
+            dialog.search()
+            self.assertIn("valid date", dialog.hint.cget("text"))
+            dialog.start.delete(0, "end")
+            dialog.search()
+        self.assertEqual(viewer.listing.get_children(), ("2",))
+        self.assertEqual(viewer.listing.selection(), ("2",))
+        viewer.history_tools.clear.invoke()
+        self.assertEqual(len(viewer.listing.get_children()), 5)
+        self.assertEqual(viewer.filters.query, "")
+
+    def test_chart_drill_down_rating_and_category_override(self):
+        viewer, stats = self.viewer, self.viewer.stats
+        viewer.root.attributes("-alpha", 0)
+        viewer.root.deiconify()
+        self._seed_history()
+        row_id = store.save(dict(original_text="It go.", feedback="Demo", mode="CLI", result_file="test.md"),
+                            parsed=("It goes.", "Careful. Use goes, Master."), category="spelling")
+        viewer.last_seen_id = row_id
+        viewer.tabs.select(stats)
+        viewer.root.update()
+        stats.select(stats.today)
+        stats.open_selected()
+        viewer.root.update()
+        self.assertEqual(len(viewer.listing.get_children()), 6)
+        self.assertEqual(viewer.filters.start, date.today())
+        self.assertEqual(viewer.filters.end, viewer.filters.start)
+        viewer.tabs.select(stats)
+        viewer.root.update()
+        stats.metric.set("categories")
+        stats.draw()
+        stats.click(Mock(x=20, y=stats.grid_view.winfo_height() * 3 // 8))
+        viewer.root.update()
+        self.assertEqual(viewer.tabs.select(), str(viewer.page))
+        self.assertEqual(viewer.filters.category, "spelling")
+        self.assertEqual(viewer.listing.get_children(), (str(row_id),))
+        tools = viewer.history_tools
+        tools.categories.invoke(1)  # The first category after Reset is Grammar.
+        self.assertFalse(viewer.listing.get_children())
+        tools.clear.invoke()
+        self.assertEqual(tools.category.get(), "grammar")
+        self.assertEqual(viewer.listing.set(str(row_id), "category"), "Grammar")
+        tools.options.invoke(1)
+        self.assertEqual(tools.rating.get(), "disputed")
+        self.assertIn("Disputed", viewer.listing.item(str(row_id), "text"))
+        self.assertEqual(viewer.listing.set(str(row_id), "category"), "Grammar")
+        stats.reload()
+        self.assertEqual(stats.total.disputed, 1)
+        self.assertEqual(stats.total.correct_rate, 1)
+        tools.options.invoke(0)
+        stats.reload()
+        self.assertEqual(stats.total.disputed, 0)
+        self.assertEqual(stats.total.categories, {"grammar": 1})
+        self.assertEqual(tools.rating.get(), "helpful")
+        tools.categories.invoke(0)
+        self.assertEqual(viewer.listing.set(str(row_id), "category"), "Spelling")
+        stats.reload()
+        self.assertEqual(stats.total.categories, {"spelling": 1})
+        viewer.listing.selection_add("1")
+        viewer.show_selected()
+        self.assertTrue(tools.review.instate(["disabled"]))
+
+    def test_progress_quiz_and_history_use_saved_corrections_without_changing_scores(self):
+        viewer = self.viewer
+        root, progress = viewer.root, viewer.progress
+        root.attributes("-alpha", 0)
+        root.geometry(f"{viewer.px(720)}x{viewer.px(420)}")
+        root.deiconify()
+        viewer.tabs.select(progress)
+        root.update()
+        self.assertTrue(progress.practice_button.instate(["disabled"]))
+        for i in range(4):
+            store.save(dict(original_text=f"Bird {i} fly.", feedback="Demo", mode="CLI", result_file="test.md"),
+                       parsed=(f"Bird {i} flies.", "Careful. One bird flies, Master."), category="grammar")
+        store.set_rating(1, "disputed")
+        viewer.last_seen_id = viewer.latest_id()
+        progress.reload()
+        root.update()
+        self.assertEqual(progress.summary[0][0].cget("text"), "0.0%")
+        self.assertEqual(progress.summary[1][0].cget("text"), "4")
+        self.assertEqual(progress.examples[0].ids, (4, 3, 2))
+        self.assertEqual(progress.practice_button.cget("text"), "Practice (3)")
+        progress.days.set(30)
+        progress.reload()
+        self.assertEqual(progress.summary[2][0].cget("text"), "1 / 30")
+        with patch.object(voice, "play_feedback") as play:
+            progress.practice_button.invoke()
+            quiz = progress.quiz
+            quiz.choose(quiz.cards[0][3])
+            quiz.choose(quiz.cards[0][3])
+            self.assertEqual(quiz.matched, 1)
+            self.assertIn("One bird flies", quiz.explanation.cget("text"))
+            quiz.advance()
+            self.assertEqual(quiz.position, 1)
+            item = str(quiz.cards[1][0])
+            quiz.review()
+            root.update()
+            self.assertEqual(viewer.listing.selection(), (item,))
+            play.assert_not_called()
+        self.assertEqual(viewer.latest_id(), 4)
+        progress.select_change(0)
+        self.assertEqual(viewer.listing.get_children(), ("4", "3", "2"))
+        progress.focus_category()
+        self.assertEqual(viewer.filters.category, "grammar")
+        self.assertEqual(viewer.listing.get_children(), ("4", "3", "2"))
+
+    def test_activity_explains_failure_without_prompt_text_and_links_saved_reviews(self):
+        viewer = self.viewer
+        viewer.root.attributes("-alpha", 0)
+        self._seed_history()
+        claim = store.begin_review(dict(original_text="Private unsaved message.", turn_id="pending"))
+        viewer.read_new_reviews()
+        self.assertEqual(viewer.activity_button.cget("text"), "Reviewing…")
+        store.fail_review(claim["job_id"], "invalid_reply")
+        viewer.show_activity()
+        activity = viewer.activity
+        self.assertIn("!", viewer.activity_button.cget("text"))
+        self.assertEqual(activity.list.set(str(claim["job_id"]), "status"), "No usable reply")
+        self.assertTrue(activity.open.instate(["disabled"]))
+        self.assertNotIn("Private", str(viewer.jobs))
+        activity.list.selection_set("4")
+        activity.select()
+        activity.open.invoke()
+        self.assertEqual(viewer.listing.get_children(), ("4",))
+
+    def test_calendar_navigation_and_small_window_layout(self):
+        viewer = self.viewer
+        root, stats = viewer.root, viewer.stats
+        root.attributes("-alpha", 0)
+        root.geometry(f"{viewer.px(720)}x{viewer.px(420)}")
+        root.deiconify()
+        viewer.tabs.select(stats)
+        root.update()
+        self.assertTrue(stats.next.instate(["disabled"]))
+        self.assertEqual(max(stats.cells), stats.today)
+        stats.select(date(2024, 3, 1))
+        stats.move(-1)
+        self.assertEqual(stats.selected, date(2024, 2, 29))
+        self.assertEqual(len(stats.cells), 29)
+        stats.select(date(2024, 1, 1))
+        stats.previous.invoke()
+        self.assertEqual(stats.selected, date(2023, 12, 1))
+        stats.next.invoke()
+        self.assertEqual(stats.selected, date(2024, 1, 1))
+        stats.select(date(2024, 9, 1))  # Six rows with a Monday start.
+        self.assertEqual(len(stats.cells), 30)
+        left, top, right, bottom = stats.cells[date(2024, 9, 30)]
+        self.assertGreater(bottom - top, viewer.px(12))
+        self.assertLessEqual(bottom, stats.grid_view.winfo_height())
+        stats.grid_view.event_generate("<Button-1>", x=(left + right) // 2, y=(top + bottom) // 2)
+        self.assertEqual(stats.selected, date(2024, 9, 30))
+        stats.select(stats.today + timedelta(days=1))
+        self.assertEqual(stats.selected, stats.today)
+        if sys.platform == "win32":
+            viewer.open_settings()
+            self.assertEqual(viewer.back_button.cget("text"), "Back to statistics")
+            viewer.close_settings()
+            root.update()
+            self.assertEqual(viewer.tabs.select(), str(stats))
 
     def test_control_toggle_shift_range_and_cancel_batch_deletion(self):
         viewer = self.viewer
@@ -366,7 +754,7 @@ class ViewerTests(unittest.TestCase):
             self.assertEqual(list(viewer.alerts), [alert])
 
         # Exercise the worker and animation callback while keeping the popup hidden.
-        def sample(result_id, motion):
+        def sample(result_id, motion, *, session, cancel):
             motion(voice.SpeechMotion(bytes([0, 2, 0])))
             return 0
 
@@ -395,7 +783,7 @@ class ViewerTests(unittest.TestCase):
         viewer = self.viewer
         self._seed_history()
 
-        def speak(row_id, ready):
+        def speak(row_id, ready, *, session, cancel):
             ready(voice.SpeechMotion(bytes([1, 2, 0])))
             return 0
 
@@ -438,7 +826,7 @@ class ViewerTests(unittest.TestCase):
         viewer = self.viewer
         self._seed_history()
 
-        def speak(row_id, ready):
+        def speak(row_id, ready, *, session, cancel):
             ready(voice.SpeechMotion(bytes([1, 2, 0])))
             return 0
 
@@ -473,7 +861,7 @@ class ViewerTests(unittest.TestCase):
         viewer = self.viewer
         self._seed_history()
 
-        def speak(row_id, ready):
+        def speak(row_id, ready, *, session, cancel):
             ready(voice.SpeechMotion(bytes([1, 2, 0])))
             return 0
 
@@ -500,6 +888,73 @@ class ViewerTests(unittest.TestCase):
             self.assertTrue(first.visible and second.visible)
             viewer.check_voice_result(second)
             self.assertIsNone(viewer.speech_thread)
+
+    def test_cold_start_recovers_all_fresh_pending_reviews_once_and_keeps_older_selection(self):
+        viewer = self.viewer
+        self._seed_history()
+        store.mark_delivery(1, "completed")
+        store.mark_delivery(2, "dismissed")
+        viewer.recover_on_start = True
+        with patch.object(viewer, "queue_alert") as queue:
+            viewer.read_new_reviews()
+            viewer.read_new_reviews(recover=True)
+            viewer.poll()
+            self.assertEqual([call.args[0]["id"] for call in queue.call_args_list], [3, 4, 5])
+            viewer.listing.selection_set("3")
+            viewer.listing.focus("3")
+            store.save(dict(original_text="Line 6", feedback="Bravo! Good.", mode="CLI", result_file="six.md"))
+            viewer.read_new_reviews()
+            self.assertEqual(viewer.listing.selection(), ("3",))
+            self.assertEqual(queue.call_args.args[0]["id"], 6)
+
+    def test_close_active_popup_cancels_one_voice_and_continues_queue(self):
+        viewer = self.viewer
+        self._seed_history()
+        started, stopped = Event(), Event()
+
+        def play(row_id, ready, *, session, cancel):
+            ready(voice.SpeechMotion(bytes([0, 1, 2])))
+            started.set()
+            if row_id == 1 and cancel.wait(3):
+                stopped.set()
+            return 0
+
+        with patch.object(voice, "play_feedback", side_effect=play) as player:
+            viewer.show_alert(1)
+            viewer.show_alert(2)
+            first, second = viewer.alerts
+            second.attributes("-alpha", 0)
+            self.assertTrue(started.wait(1))
+            first.destroy()
+            self.assertTrue(stopped.wait(1))
+            viewer.speech_thread.join(1)
+            viewer.check_voice_result(first)
+            viewer.check_voice_result(first)
+            self.assertIs(viewer.voice_alert, second)
+            self.assertFalse(viewer.voice_cancel.is_set())
+            viewer.speech_thread.join(1)
+            viewer.check_voice_result(second)
+            viewer.check_voice_result(second)
+            self.assertEqual([call.args[0] for call in player.call_args_list], [1, 2])
+
+    def test_mute_displays_popup_and_leaves_manual_replay_available(self):
+        viewer = self.viewer
+        row_id = store.save(dict(original_text="Fine.", feedback="Bravo! Good.", mode="CLI", result_file="x.md"))
+        with patch.object(voice, "play_feedback", return_value=0) as play, \
+                patch.object(tk.Toplevel, "deiconify"):
+            viewer.mute_button.invoke()
+            viewer.read_new_reviews()
+            alert = next(iter(viewer.alerts))
+            self.assertTrue(alert.visible)
+            self.assertEqual(alert.canvas.itemcget(alert.mode, "text"), "MUTE")
+            play.assert_not_called()
+            with closing(store.connect()) as db:
+                self.assertEqual(db.execute("SELECT state FROM review_jobs").fetchone()[0], "muted")
+            alert.destroy()
+            viewer.show_alert(row_id)
+            viewer.speech_thread.join(1)
+            self.assertEqual(play.call_args.args[0], row_id)
+            viewer.check_voice_result(viewer.voice_alert)
 
     def test_review_signal_reads_once_without_raising_the_window_or_replaying_on_poll(self):
         viewer = self.viewer
@@ -534,7 +989,7 @@ class ViewerTests(unittest.TestCase):
             player.assert_not_called()
             release.set()
             viewer.speech_thread.join(timeout=2)
-            player.assert_called_once_with(None, viewer.speech_events.put, session=session)
+            player.assert_called_once_with(None, viewer.speech_events.put, session=session, cancel=viewer.voice_cancel)
 
         with patch.object(voice, "WindowsVoice", return_value=session), \
              patch.object(session, "warm_up", side_effect=warm) as prepare, \

@@ -181,6 +181,48 @@ class VoiceTest(unittest.TestCase):
             self.assertEqual(driver.waveOutOpen.call_count, 3)
             self.assertEqual(driver.waveOutClose.call_count, 3)
 
+    def test_dismissing_one_tip_keeps_the_warm_output_for_its_successor(self):
+        driver = Mock()
+        for name in ("Open", "Write", "Reset", "PrepareHeader", "UnprepareHeader"):
+            getattr(driver, "waveOut" + name).return_value = 0
+        output = voice._WaveOutput()
+        cancel = voice.Event()
+        with patch.object(voice.ctypes, "WinDLL", create=True, return_value=driver):
+            voice._play_tracked(self.sample_audio(), b"\x01", lambda _: cancel.set(), output, cancel)
+            self.assertFalse(output.stopping.is_set())
+            driver.waveOutReset.assert_called_once()
+            driver.waveOutClose.assert_not_called()
+            driver.waveOutWrite.side_effect = lambda _d, h, _s: setattr(h._obj, "flags", 1) or 0
+            motion = Mock()
+            voice._play_tracked(self.sample_audio(), b"\x01", motion, output, voice.Event())
+            motion.assert_called_once()
+            driver.waveOutOpen.assert_called_once()
+            output.close()
+
+    def test_dismiss_during_synthesis_does_not_start_playback(self):
+        cancel, session = voice.Event(), Mock()
+        session.render.side_effect = lambda _: cancel.set() or self.sample_audio()
+        session.output.stopping.is_set.return_value = False
+        with patch.object(voice.sys, "platform", "win32"), patch.object(voice, "_play_windows_wave") as player:
+            voice.speak_native("Tip", Mock(), session=session, cancel=cancel)
+            session.render.assert_called_once()
+            player.assert_not_called()
+
+    def test_native_cancellation_stops_only_the_current_child(self):
+        cancel, child = voice.Event(), Mock()
+        def timeout(**_):
+            cancel.set()
+            raise subprocess.TimeoutExpired("say", 0.05)
+
+        child.communicate.side_effect = timeout
+        with patch.object(voice.subprocess, "Popen") as start:
+            start.return_value.__enter__.return_value = child
+            voice._run_player(["say"], cancel, "My lesson.")
+            child.terminate.assert_called_once()
+            child.kill.assert_not_called()
+            voice._run_player(["say"], cancel, "Do not play.")
+            start.assert_called_once()
+
     def test_viewer_shutdown_interrupts_playback_and_releases_the_device(self):
         driver = Mock()
         driver.waveOutOpen.return_value = driver.waveOutPrepareHeader.return_value = 0

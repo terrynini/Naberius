@@ -17,7 +17,7 @@ from array import array
 from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from threading import Event, Timer
+from threading import Event, Thread, Timer
 
 
 ROOT = Path(__file__).resolve().parent
@@ -63,6 +63,35 @@ def run(command: list[str], input_text: str | None = None, *, capture: bool = Fa
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     return result.stdout
+
+
+def _run_player(command: list[str], cancel: Event | None, text: str | None = None) -> None:
+    """Interrupt only this popup's native player on macOS and Linux."""
+    if cancel is None:
+        if text is None:
+            run(command)
+        else:
+            run(command, input_text=text)
+        return
+    if cancel.is_set():
+        return
+    data = text.encode("utf-8") if text is not None else None
+    with subprocess.Popen(command, stdin=subprocess.PIPE if data is not None else subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as child:
+        while not cancel.is_set():
+            try:
+                child.communicate(input=data, timeout=0.05)
+            except subprocess.TimeoutExpired:
+                data = None  # communicate resumes the original input on the next call.
+                continue
+            if child.returncode:
+                raise subprocess.CalledProcessError(child.returncode, command)
+            return
+        child.terminate()
+        try:
+            child.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            child.kill()
 
 
 def wave_motion(audio: bytes) -> bytes:
@@ -146,7 +175,8 @@ class _WaveOutput:
             self.format = None
 
 
-def _play_tracked(audio: bytes, frames: bytes, motion: Motion, output: _WaveOutput | None = None) -> bool:
+def _play_tracked(audio: bytes, frames: bytes, motion: Motion, output: _WaveOutput | None = None,
+                  cancel: Event | None = None) -> bool:
     """Play in-memory PCM. Return False only if playback never started."""
     with wave.open(io.BytesIO(audio), "rb") as source:
         rate, channels = source.getframerate(), source.getnchannels()
@@ -170,6 +200,8 @@ def _play_tracked(audio: bytes, frames: bytes, motion: Motion, output: _WaveOutp
         if winmm.waveOutPrepareHeader(*args):
             return False
         try:
+            if cancel is not None and cancel.is_set():
+                return True
             if winmm.waveOutWrite(*args):
                 return False
             track = SpeechMotion(frames, tracked=True)
@@ -182,6 +214,11 @@ def _play_tracked(audio: bytes, frames: bytes, motion: Motion, output: _WaveOutp
             while not header.flags & done:
                 if player.stopping.is_set():
                     return True  # The viewer is closing. Never replay this buffer.
+                if cancel is not None and cancel.is_set():
+                    # Reset from the audio thread, retaining the warm device.
+                    track.position = 0.0
+                    reusable = True
+                    return True
                 now = time.monotonic()
                 if now - track.started > duration + 5:
                     raise RuntimeError("The audio device stopped responding.")
@@ -198,7 +235,8 @@ def _play_tracked(audio: bytes, frames: bytes, motion: Motion, output: _WaveOutp
             return True
         finally:
             if not header.flags & done:
-                winmm.waveOutReset(device)
+                if winmm.waveOutReset(device):
+                    reusable = False
             if winmm.waveOutUnprepareHeader(*args):
                 reusable = False
     finally:
@@ -206,19 +244,41 @@ def _play_tracked(audio: bytes, frames: bytes, motion: Motion, output: _WaveOutp
             player.close()
 
 
-def _play_windows_wave(audio: bytes, text: str, motion: Motion, output: _WaveOutput | None = None) -> None:
+def _play_windows_wave(audio: bytes, text: str, motion: Motion, output: _WaveOutput | None = None,
+                       cancel: Event | None = None) -> None:
     frames = wave_motion(audio)
-    if frames and _play_tracked(audio, frames, motion, output):
+    if frames and _play_tracked(audio, frames, motion, output, cancel=cancel):
         return
-    if output is not None and output.stopping.is_set():
+    if (output is not None and output.stopping.is_set()) or (cancel is not None and cancel.is_set()):
         return
     import winsound
 
     motion(SpeechMotion(frames) if frames else SpeechMotion(text_motion(text), TEXT_SECONDS))
-    winsound.PlaySound(audio, winsound.SND_MEMORY | winsound.SND_NODEFAULT)
+    flags = winsound.SND_MEMORY | winsound.SND_NODEFAULT
+    if cancel is None:
+        winsound.PlaySound(audio, flags)
+        return
+    # SND_MEMORY is synchronous. Stop this fallback before starting the next
+    # popup, so that a late cancellation can never cut off its successor.
+    finished = Event()
+
+    def stop_on_cancel() -> None:
+        while not finished.wait(0.02):
+            if cancel.is_set():
+                winsound.PlaySound(None, 0)
+                return
+
+    watcher = Thread(target=stop_on_cancel, daemon=True)
+    watcher.start()
+    try:
+        if not cancel.is_set():
+            winsound.PlaySound(audio, flags)
+    finally:
+        finished.set()
+        watcher.join()
 
 
-def play_file(path: Path) -> None:
+def play_file(path: Path, *, cancel: Event | None = None) -> None:
     if sys.platform == "win32":
         import winsound
 
@@ -237,7 +297,7 @@ def play_file(path: Path) -> None:
         executable = shutil.which(name)
         if executable:
             try:
-                run([executable, *args, str(path)])
+                _run_player([executable, *args, str(path)], cancel)
                 return
             except (OSError, subprocess.CalledProcessError):
                 continue
@@ -338,25 +398,30 @@ class WindowsVoice:
         self._close_process()
 
 
-def speak_native(text: str = PHRASE, motion: Motion | None = None, *, session: WindowsVoice | None = None) -> None:
+def speak_native(text: str = PHRASE, motion: Motion | None = None, *, session: WindowsVoice | None = None,
+                 cancel: Event | None = None) -> None:
+    if cancel is not None and cancel.is_set():
+        return
     if sys.platform == "win32":
         if motion is None:
             run([*_speech_command(), "-ReadStdin"], input_text=text)
             return
         audio = session.render(text) if session else None
-        if session and session.output.stopping.is_set():
+        if (session and session.output.stopping.is_set()) or (cancel is not None and cancel.is_set()):
             return
         if not audio:
             audio = run([*_speech_command(), "-ReadStdin", "-WaveStdout"], input_text=text, capture=True)
         if not audio:
             raise RuntimeError("The Windows voice returned no audio.")
-        _play_windows_wave(audio, text, motion, session.output if session else None)
+        _play_windows_wave(audio, text, motion, session.output if session else None, cancel)
         return
 
     def speak(command: list[str], phrase: str, speed: int = 175) -> None:
+        if cancel is not None and cancel.is_set():
+            return
         if motion is not None:
             motion(SpeechMotion(text_motion(phrase, speed), TEXT_SECONDS))
-        run(command, input_text=phrase)
+        _run_player(command, cancel, phrase)
 
     opener, _, rest = text.partition(" ")
     rate = {"Bravo!": "220", "Careful.": "120"}.get(opener)
@@ -396,8 +461,11 @@ def load_tip(result_id: int) -> str:
     return spoken
 
 
-def play_feedback(tip_id: int | None, motion: Motion | None = None, *, session: WindowsVoice | None = None) -> int:
+def play_feedback(tip_id: int | None, motion: Motion | None = None, *, session: WindowsVoice | None = None,
+                  cancel: Event | None = None) -> int:
     try:
+        if cancel is not None and cancel.is_set():
+            return 0
         ERROR.unlink(missing_ok=True)
         if tip_id is not None:
             tip = load_tip(tip_id)
@@ -409,17 +477,20 @@ def play_feedback(tip_id: int | None, motion: Motion | None = None, *, session: 
         if tip_id is None and CUE.is_file():
             try:
                 if motion is not None and sys.platform == "win32":
-                    _play_windows_wave(CUE.read_bytes(), PHRASE, motion, session.output if session else None)
+                    _play_windows_wave(CUE.read_bytes(), PHRASE, motion, session.output if session else None, cancel)
                     return 0
                 if motion is not None:
                     frames = wave_motion(CUE.read_bytes())
                     motion(SpeechMotion(frames) if frames else SpeechMotion(text_motion(PHRASE), TEXT_SECONDS))
-                play_file(CUE)
+                if cancel is None:
+                    play_file(CUE)
+                else:
+                    play_file(CUE, cancel=cancel)
                 return 0
             except (OSError, RuntimeError, wave.Error, EOFError, subprocess.CalledProcessError):
                 pass
-        if session is not None:
-            speak_native(tip, motion, session=session)
+        if session is not None or cancel is not None:
+            speak_native(tip, motion, session=session, cancel=cancel)
         elif motion is not None:
             speak_native(tip, motion)
         else:
