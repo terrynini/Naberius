@@ -44,9 +44,10 @@ def pixel_icon(root: tk.Tk, rows: tuple[str, ...], color: str, scale: int) -> tk
 
 class NaberiusViewer:
     def __init__(self, notify_on_start: bool, activation_event: int | None, kernel32: object,
-                 review_event: int | None = None) -> None:
+                 review_event: int | None = None, *, demo: bool = False) -> None:
+        self.demo = demo
         self.root = tk.Tk()
-        self.root.title("Naberius")
+        self.root.title("Naberius | Local demo" if demo else "Naberius")
         self.root.configure(bg=BACKGROUND)
         self.scale = min(self.root.winfo_fpixels("1i") / 96,
                          (self.root.winfo_screenwidth() - 24) / 720,
@@ -263,7 +264,8 @@ class NaberiusViewer:
         self.back_button.configure(text="Back to " + self.tabs.tab(self.tabs.select(), "text").lower())
         self.back_button.pack(side="right")
         self.settings_page.pack(fill="both", expand=True)
-        self.settings_page.key_entry.focus_set()
+        entry = self.settings_page.model_entry if self.demo else self.settings_page.key_entry
+        entry.focus_set()
 
     def close_settings(self, _event: tk.Event | None = None) -> None:
         if self.settings_page is None:
@@ -1084,7 +1086,8 @@ class SettingsPage(tk.Frame):
         self.px = px = viewer.px
         self.font = viewer.ui_font
         self.mono = viewer.small_caps
-        self.env_name = settings.environment_source()
+        self.demo = viewer.demo
+        self.env_name = None if self.demo else settings.environment_source()
         try:
             mode, model, diagnostics = settings.preferences()
             notice = ""
@@ -1126,6 +1129,8 @@ class SettingsPage(tk.Frame):
         self.key_state = self._label(api, "")
         self.key_state.grid(row=0, column=1, sticky="e")
         self.key_entry = self._entry(api, row=1, secret=True)
+        if self.demo:
+            self.key_entry.configure(state="disabled", disabledbackground=HEADER, takefocus=False)
         self.remove_button = ttk.Button(api, text="Remove key…", command=self.remove, style="Delete.TButton")
         self.remove_button.grid(row=1, column=1, sticky="nsew", padx=(px(10), 0), pady=px(5))
         self.key_hint = self._label(api, "", hint=True)
@@ -1208,13 +1213,17 @@ class SettingsPage(tk.Frame):
         self._describe()
 
     def _describe(self) -> None:
-        saved = settings.has_key()
+        saved = not self.demo and settings.has_key()
         for value, option in self.options.items():
             prefix = "✓  " if value == self.mode.get() else ""
             option.configure(text=prefix + settings.MODES[value])
         self.key_state.configure(text="KEY SAVED" if saved else "NO SAVED KEY",
                                  fg="#85dfb6" if saved else SECONDARY)
         self.remove_button.configure(state="normal" if saved else "disabled")
+        if self.demo:
+            self.key_hint.configure(text="API key entry is disabled in the demo.")
+            self.description.configure(text="Every mode uses fictional replies in this demo.")
+            return
         hint = "Leave blank to keep the saved key." if saved else "Paste your OpenAI key here."
         self.key_hint.configure(text=hint + " Windows encrypts it for your account.")
         if self.mode.get() == "cli":

@@ -15,9 +15,9 @@ prompt goes to Codex unchanged.
 >
 > [*The Book of the Goetia of Solomon the King*, entry 24, “Naberius” (1904, p. 18)](https://aleistercrowleytimeline.com/Publications/Crowley/Books/Goetia/Goetia-Scan.pdf#page=32)
 
-[Install](#install) · [Settings](#choose-how-naberius-reviews-your-writing) ·
-[History](#read-your-history) · [Progress](#progress-and-practice) · [Voice](#portable-voice-cue) ·
-[Why “Master”?](#why-naberius-calls-you-master)
+[Try the demo](#try-the-demo) · [Install](#install) · [Settings](#choose-how-naberius-reviews-your-writing) ·
+[History](#read-your-history) · [Statistics](#statistics) · [Progress and practice](#progress-and-practice) ·
+[Activity](#activity-and-diagnostics) · [Voice](#portable-voice-cue) · [Why “Master”?](#why-naberius-calls-you-master)
 
 ## Animated desktop notifications
 
@@ -33,8 +33,7 @@ The amber **Correction** opens with a slow “Careful.” The green **Praise**
 waits on **NEXT**, then switches to **PLAY** with a quick “Bravo!” Both
 cranes blink. Only the speaker moves its beak and lights up the meter.
 
-<details>
-<summary>Notification timing, controls and other alerts</summary>
+### Mute or skip a tip
 
 Tips play in arrival order. The first popup appears when the audio is ready.
 If there’s room, you can read the next tip while the current one plays.
@@ -46,6 +45,8 @@ Click a speaking tip to stop it. Clicking a waiting tip skips only that tip.
 **Mute** (`Ctrl+M`) silences automatic speech for this viewer session.
 Popups still appear, and **Speak** and **Test cue** still work.
 
+### No tip and Test cue
+
 **No tip** appears when a review has no usable feedback. Naberius speaks
 a fallback line without adding it to the saved review or the suggested wording.
 
@@ -56,13 +57,41 @@ entry. Use **Dismiss** or **×** to close it.
 
 ![Purple Test cue notification with the spoken greeting, audio meter and Dismiss button](docs/naberius-test-cue.png)
 
-</details>
+## Try the demo
+
+[Watch the viewer tour](docs/naberius-viewer-tour.mp4?raw=true) (1 min 18 sec, silent MP4 with captions and 11 chapters)
+
+To follow along, run this from the repository folder with Python 3.10 or
+later, Tkinter and SQLite.
+
+```powershell
+py -3 src\demo.py
+```
+
+On macOS or Linux, use `python3 src/demo.py`. The demo opens the real viewer
+with **600 fictional reviews** in a temporary folder. It runs without Codex,
+an API key or an installed hook. The purple **LOCAL DEMO** strip marks the
+temporary window. Close it and run the command again to start fresh.
+
+![The demo opens on review #600. The crane carries a warning and nineteen legions carry the paperwork. The two panes highlight carry and carries.](docs/naberius-viewer.png)
+
+1. Start on **#600** and compare `carry` with `carries`. Choose **Speak correction**
+   to hear why the nineteen legions get a different verb.
+2. Choose **Send two samples** to simulate two messages in one Codex turn.
+   **#601** changes `One crane guard` to `One crane guards`. **#602** praises
+   a door that knocks back. Each gets a History row and a notification.
+3. Try **Mute** and send another pair. Both popups appear silently. Choose
+   **Test cue** to hear the greeting without adding a review.
+
+The examples below start from a fresh demo. Its dates follow your local
+calendar. The screenshots use August 2026. The demo simulates API and CLI
+reviews, delivery outcomes and diagnostics. Key entry is disabled.
 
 ## Requirements
 
-- Windows 10 or 11 for the installer and automatic hook.
-- Local Codex with a signed-in CLI or an OpenAI API key.
-- Python 3.10 or later with `tkinter` and `sqlite3`. No `pip` packages are needed.
+Automatic reviews require Windows 10 or 11, local Codex and Python 3.10
+or later with `tkinter` and `sqlite3`. Sign in to the Codex CLI or provide
+an OpenAI API key. No `pip` packages are needed.
 
 ## Install
 
@@ -97,23 +126,28 @@ Open **Settings** (`Ctrl+,`) and choose a review mode.
 | Saved key | Uses the key saved in Naberius and ignores environment keys for direct requests. |
 | CLI only | Skips direct API requests and keeps any saved key for later. |
 
-If there’s no matching key or the API request fails, Naberius uses the Codex CLI.
+With the hook installed, **only a new writing review contacts a model**.
+One request covers edits, the category and the spoken tip or praise. The
+Codex CLI handles reviews when the selected key is unavailable or a direct
+request fails. **CLI only** still sends the prompt to a model.
+
+Search, ratings, charts, practice and voice playback run locally. Muting or
+closing the viewer leaves automatic reviews enabled.
 
 To add or replace a key, paste it into **OpenAI API key**. Leave it blank to
 keep the saved key. **API model** applies only to direct requests.
 **Use default** restores the original model ID.
 
 **Save changes** checks the format locally and applies your settings to the
-next prompt. **Back to history** or `Esc` discards unsaved changes.
+next prompt. The **Back** button or `Esc` discards unsaved changes.
 
-![Naberius settings with a saved key and review mode controls](docs/naberius-settings.png)
+![Windows Settings showing Automatic mode, an empty API key field and the optional diagnostic report](docs/naberius-settings.png)
 
 **Remove key…** deletes the saved copy after confirmation. It leaves environment
 variables and your OpenAI account unchanged. The viewer and the optional
 `src\set_naberius_key.ps1` script use the same Windows DPAPI storage.
 
-<details>
-<summary>How Naberius checks a review</summary>
+### How Naberius checks a review
 
 The hook sends the full prompt as a JSON field named `writing`. It makes at
 most one direct API call per submission, with `store: false` and an output
@@ -124,12 +158,10 @@ Codex is working. If the same session and turn deliver exactly the same
 text twice, only one review proceeds. Repeating a sentence in a new turn
 still earns a fresh review.
 
-The model returns edits, one category and a tip in a single response.
-Each edit must match exactly once, and edits cannot overlap.
-Naberius applies them to a copy. A verified change
-earns a correction and an empty edit list earns praise. The suggested
-wording keeps your voice. Naberius saves his jokes for the spoken tip
-and avoids em dashes.
+Each edit must match exactly once, and edits cannot overlap. Naberius
+applies the edits to a copy. A verified change earns a correction and
+an empty edit list earns praise. Naberius saves his jokes for the spoken
+tip and avoids em dashes in suggestions.
 
 Local checks catch incomplete replies, ambiguous edits and some contradictions,
 such as a tip asking for a comma when the suggestion has none. Naberius can
@@ -137,41 +169,65 @@ retry once through the CLI with the original and the reason for the failed
 check. If both attempts fail, history and the latest result stay intact.
 Open **History > Activity** to see what happened.
 
-</details>
-
 [Review workflow](docs/workflow.md) · [Offline walkthrough](docs/naberius-workflow.html)
 
 ## Read your history
 
-Select a row in **Naberius** to see the tip above your original and the
-suggested wording. Removed words appear in red. Additions have a green underline.
-The **ID** stays with the review even when other rows are deleted. If you’re
-reading an older review, an incoming tip leaves it selected.
+Each review keeps its **ID** even after other rows are deleted. Select a row
+to compare your original with the suggestion. Red marks removed text and
+a green underline marks additions. A new review leaves an older selection in place.
 
-**Category** shows each correction’s current label, including your changes.
-Older corrections without a label show **Uncategorized**. Praise and **No tip**
-leave the column blank. In narrow windows, the selected row’s local time and
-review mode move below the reading panes.
+Try these examples in the demo.
 
-![Naberius History showing categories and a sample correction side by side with the original](docs/naberius-viewer.png)
+| Review | What to try |
+| --- | --- |
+| **#600** · Grammar | Use **Copy original** and **Copy suggestion** to compare the two versions. |
+| **#599** · Spelling | Compare the highlighted letters in `teh → the`. |
+| **#598** · Praise | Choose **Speak praise**. Both panes keep the original sentence. |
+| **#597** · Word Choice | Listen to the tip about `hear` and `here`. |
+| **#596** · Punctuation & Capitalization | Look for the lowercase `t` that starts the sentence. |
+| **#595** · No tip | Choose **Speak message**. Naberius reads the fallback line without adding it to the suggestion. |
+| **#594** · Helpful | Open **Helpful** and choose **Unrated** to clear the existing rating. |
+| **#593** · Two lines | Use **Copy original** to keep the line break after `The screen went dark.` |
+
+**Category** shows your current label. Older corrections without one show
+**Uncategorized**. Praise and **No tip** leave the column blank.
+
+### Find a review
+
+Open **Find…** (`Ctrl+F`) and search for `nineteen legions`. Review **#600**
+matches because those words appear in the tip. Search also covers originals
+and suggestions. Enter `#599` to go directly to a review on any page.
+
+![Find in history with nineteen legions, Corrections, Grammar and a one-day date range](docs/naberius-find.png)
+
+Combine a phrase with feedback, category or local dates in `YYYY-MM-DD`
+format. Choose **Show results**, then **Filtered…** to adjust the search
+or **Clear** to return to all reviews.
+
+### Rate a tip or change its category
+
+Select **#599**, open **Rate tip** and choose **Disputed**. You can also
+right-click a row to open the same menu. Mark **#597** as **Helpful**,
+then use **Change category** to switch it from **Word Choice** to
+**Spelling**. History and the charts update together.
+
+![History shows Disputed on #599, Helpful on #597 and the updated Spelling label beside the highlighted hear and here](docs/naberius-ratings.png)
+
+To reset the example, choose **Unrated** on both rows. On **#597**, choose
+**Change category > Original**. The original response stays in SQLite.
+
+### Browse and resize History
 
 | Action | Controls |
 | --- | --- |
-| Find writing | **Find…** (`Ctrl+F`) searches the full history by text or ID, such as `#57`. Add a feedback type, category or date range. Use **Clear** to return to all rows. |
-| Review the tutor | Select one result and open **Rate tip**, or right-click its row. Choose **Helpful**, **Disputed** or **Unrated**. |
-| Change a label | In the same menu, choose **Change category**. Select **Original** to restore the model’s label. |
-| Copy text | **Copy original** preserves line breaks. **Copy suggestion** copies the rewrite. |
-| Replay a tip | Select **Speak correction**, **Speak praise** or **Speak message**. |
+| Browse | Use the page arrows to browse 500 results at a time. Press `F5` to refresh. |
 | Resize the list | Drag the handle below it. Double-click to reset. With the handle focused, use `↑`, `↓` and `Enter`. |
 | Resize the reading panes | Drag the divider between the two texts. |
 | Resize text | Use **A−** and **A+** or `Ctrl+-` and `Ctrl++`. Reset with `Ctrl+0`. |
 
-Use the page arrows to browse 500 results at a time. Press `F5` to refresh.
-Layout, mute and text size reset when you close the viewer. Your ratings and
-category changes stay in SQLite alongside the original model response.
-
-<details>
-<summary>How the viewer handles older reviews</summary>
+In narrow windows, the selected row’s local time and review mode move below
+the reading panes. Layout, mute and text size reset when you close the viewer.
 
 If an older suggestion contains only a quotation, the viewer can restore
 the surrounding text when displaying or copying it. It can also recover
@@ -179,81 +235,113 @@ missing tip labels from “Careful.” or “Bravo!” and explain simple edits
 when a tip only says to compare highlights. Replay uses the same explanation
 you see. These adjustments leave the database and Markdown files unchanged.
 
-</details>
-
-### Statistics
-
-Open **Statistics** for totals across the full history. **Correct rate** is
-the number of praised prompts divided by the number praised or corrected.
-**No tip** and **Disputed** count toward prompt activity and stay out of the
-rate and category chart. **N/A** means there are no graded prompts.
-
-Switch the calendar between **Prompt count** and **Correct rate**. Dates
-use your computer’s local time. Hover over a day for a breakdown. Click
-a populated day to open its reviews. Use the arrow keys to move by day
-or week, `Enter` to open the selection and `Home` to return to today.
-
-Select **Categories** to see the main fix in each corrected prompt for
-the selected month or **All time**. The four categories are **Grammar**,
-**Spelling**, **Punctuation & Capitalization**, and **Word Choice**.
-Percentages use only labeled corrections. Click a bar to see the reviews
-behind its count. Use ↑ or ↓ to choose a bar and `Enter` to open it.
-Naberius should leave style preferences alone.
-
-<details>
-<summary>See the monthly heatmap with sample data</summary>
-
-![Statistics tab showing all-time totals and daily prompt counts for August](docs/naberius-statistics.png)
-
-</details>
-
-### Progress and practice
-
-**Progress** compares the last 7 or 30 local calendar days, including today,
-with the preceding period of the same length. It shows the change in correct
-rate in percentage points, prompt counts and days with at least one review.
-
-Choose **Top category** to revisit the most frequent kind of correction.
-**Common changes** groups short word or phrase replacements, such as
-`fly → flies`. Select a change to see the examples.
-
-**Practice** asks which of two versions matches the saved correction.
-Press `1` or `2` to answer and read the saved tip. You can open that row
-to dispute it. The quiz draws up to five distinct examples from the same
-sample of 200 recent short corrections. It skips disputed entries, makes
-no model request and leaves your statistics unchanged.
-
-<details>
-<summary>See Progress with sample data</summary>
-
-![Progress comparing two weeks and linking common edits to their original reviews](docs/naberius-progress.png)
-
-</details>
-
 ### Delete one or more results
 
-1. Select a row. Use **Ctrl-click** (**Command-click** on macOS) to toggle
-   individual rows or **Shift-click** to select a range. With the list focused,
-   `Ctrl+A` selects the current page of results, up to 500 rows.
-2. Check the count on the bottom-left delete button. Click it or press
-   `Delete` with the list focused. New arrivals stay out of your selection.
-3. Review the selection and choose **Yes** to confirm. The default is **No**.
+In the demo, clear any filters, select **#599**, then **Shift-click #597**.
+Check that the bottom-left button reads **Delete 3 selected…**. Choose
+**No** at the confirmation to keep the examples for the rest of the tour.
 
-**Deletion is permanent.** Naberius removes the selected rows and their
-Markdown files. If you delete the latest result, `latest.md` updates to
-the newest remaining review.
+![History with #599, #598 and #597 selected and Delete 3 selected at the bottom left](docs/naberius-batch-delete.png)
+
+**Ctrl-click** (**Command-click** on macOS) toggles individual rows.
+With the list focused, `Ctrl+A` selects the current page, up to 500 rows.
+Use the delete button or press `Delete`. New arrivals stay out of the
+selection. Review the confirmation and choose **Yes**. The default is **No**.
+
+**Deletion is permanent in the installed viewer.** Naberius removes the
+selected rows and their Markdown files. If you delete the latest result,
+`latest.md` updates to the newest remaining review.
+
+## Statistics
+
+### Prompt count
+
+Open **Statistics** and select **Prompt count**. Hover over a day to see its
+breakdown or click it to read the reviews. The totals above the calendar
+cover your full history. Select **Praise**, **Correction**, **No tip** or
+**Disputed** to open those rows.
+
+![August prompt heatmap with 29 prompts on August 25, including 20 praised and 9 corrected](docs/naberius-statistics.png)
+
+### Correct rate
+
+Switch to **Correct rate**. On August 25 in this example, 20 of 29 graded
+prompts earned praise, so the day shows **69.0%**. The rate divides praise
+by praise plus corrections. **No tip** and **Disputed** count toward activity
+and stay out of the rate and category chart. **N/A** means there are no graded prompts.
+
+![Daily correct rates with August 25 selected at 69.0 percent and the all-time rate at 43.6 percent](docs/naberius-correct-rate.png)
+
+Use the arrow keys to move by day or week, `Enter` to open the selected
+day and `Home` to return to today. Dates use your computer’s local time.
+
+### Correction categories
+
+Select **Categories** for the displayed month or choose **All time**.
+Each labeled correction contributes to one bar. In this example, Grammar
+accounts for 48 of August’s 123 labeled corrections. Click that bar to read
+the reviews, or use `↑` and `↓` to choose a bar and `Enter` to open it.
+
+![August corrections by category with 48 Grammar, 23 Spelling, 24 Punctuation and Capitalization, and 28 Word Choice](docs/naberius-categories.png)
+
+## Progress and practice
+
+**Progress** compares the last **7 days** or **30 days**, including today,
+with the preceding period of the same length. In this sample, the correct
+rate rose from 61.3% to 65.0%, a gain of **3.7 percentage points**.
+
+![Progress shows 61 prompts on four active days and six corrections from carry to carries](docs/naberius-progress.png)
+
+### Common changes
+
+Choose **View period** to see every prompt in the selected dates, or
+**Top category** to focus on the most frequent correction. Under
+**Common changes**, choose `carry → carries` to see the edit in different sentences.
+
+![Six matching reviews show why a crane, a feather, a voice and a train each take the verb “carries”](docs/naberius-common-changes.png)
+
+### Try a practice question
+
+Choose **Practice**. For each pair, press `1` or `2` to pick the version
+that matches the saved correction. The questions and answer order vary.
+
+![Question 1 of 5 asks which verb fits “The crane ___ a warning.” The choices are “carry” and “carries.”](docs/naberius-practice.png)
+
+In **#600**, the subject is one crane, so the answer is **carries**.
+Naberius explains why his nineteen legions get a different verb.
+
+![Answer 2 highlights “The crane carries a warning” in green. The tip compares one crane with nineteen legions.](docs/naberius-practice-answer.png)
+
+Choose **Open #600** to revisit that review or **Next** to keep practicing.
+You can dispute a bad suggestion from its History row.
+
+Practice and Common changes use up to 200 recent short corrections from the
+selected period. Practice picks up to five distinct examples and skips
+disputed reviews. Your answers stay in memory and leave the correct rate unchanged.
+
+## Activity and diagnostics
+
+Missed a notification? Open **History > Activity** for up to 20 submissions
+from the last 24 hours. In the demo, select **#597** and choose **Open review**
+to read or replay the saved tip. The row marked **Model request failed**
+has no ID because there was no review to save.
+
+![Recent activity shows #597 saved with an expired popup and a separate failed request with no review ID](docs/naberius-activity.png)
+
+With the hook installed, submit the prompt again in Codex to retry a failed
+request. The last failure summary stays in `error.txt` after a later success.
 
 ### Inspect a review
 
-**Activity** shows up to 20 submissions from the last 24 hours, including
-failed attempts and missed alerts. Open a saved row to replay its tip.
-If no review was saved, submit the prompt again in Codex to retry.
-The latest failure summary remains in `error.txt` after a later success.
+On Windows, open **Settings > View report** in a fresh demo. The sample shows the
+accepted edit from `carry` to `carries`, its category and the tip. After
+**Send two samples**, the report follows the newest review.
 
-Diagnostics are off by default. To investigate an unexpected correction,
-enable **Keep latest diagnostic report** in **Settings**, then **Save changes**.
-After your next prompt, select **View report**. The report shows the route,
-model reply and validation decision for each attempt. It may quote private writing.
+![Sample diagnostic report for #600 with the API route, accepted decision, grammar edit and spoken tip](docs/naberius-diagnostics.png)
+
+In the installed viewer, diagnostics are off by default. Enable **Keep latest
+diagnostic report**, then **Save changes**. After your next prompt, select
+**View report**. The report can include private writing.
 
 Only the latest report is kept. Disable the option and save to remove it.
 Deleting the associated history row also removes the report. After 24 hours
@@ -287,8 +375,7 @@ viewer open or minimized on Windows for faster playback. It silently prepares
 the voice and audio device, then reuses both until you close it. Reopen the
 viewer after changing your Windows voice.
 
-<details>
-<summary>Voice playback and animation timing</summary>
+### Voice playback and animation timing
 
 Run `python voice.py` in the app folder to play the greeting. For new reviews,
 the hook signals the viewer as soon as it saves a result. On a notification
@@ -303,10 +390,7 @@ spoken tips and 16-bit PCM cues. The beak and meter follow the
 and catch up after a slow frame. If the device cannot report its position,
 the viewer uses elapsed time.
 
-</details>
-
-<details>
-<summary>Play the cue or open the viewer on macOS and Linux</summary>
+### Playback and the viewer on macOS and Linux
 
 Put `src/voice.py` and `cue.wav` in the same folder and run `python3 voice.py`.
 macOS uses `afplay`. Linux uses `paplay`, `pw-play`, `aplay` or `ffplay`.
@@ -319,18 +403,17 @@ For the viewer, put `viewer.pyw`, `naberius_alert.py`, `naberius_store.py`,
 your `history.sqlite3` in a private folder. Close the app before copying history.
 Run `python3 viewer.pyw` with Tkinter installed.
 
-</details>
-
 ## Why Naberius calls you Master
 
 Entry 24 gives Naberius no dialogue. We chose **Master** from two other
 passages in *The Goetia*.
 
-- [The Magical Circle](https://en.wikisource.org/wiki/The_Lesser_Key_of_Solomon#The_Magical_Circle)
-  places the word “Master” in the red square at the center of the circle.
-- [The Address Unto the Spirit Upon His Coming](https://en.wikisource.org/wiki/The_Lesser_Key_of_Solomon#The_Address_Unto_The_Spirit_Upon_His_Coming)
-  has the human speaker identify himself to the spirit as “thy master.”
-  The same passage calls the person performing the ritual the “exorcist.”
+[The Magical Circle](https://en.wikisource.org/wiki/The_Lesser_Key_of_Solomon#The_Magical_Circle)
+places the word “Master” in the red square at the center of the circle.
+
+In [The Address Unto the Spirit Upon His Coming](https://en.wikisource.org/wiki/The_Lesser_Key_of_Solomon#The_Address_Unto_The_Spirit_Upon_His_Coming),
+the human speaker identifies himself to the spirit as “thy master.”
+The same passage calls the person performing the ritual the “exorcist.”
 
 You command Naberius. He still gets to correct your grammar. His dry wit,
 the voices in the static, the silver coronet and the crimson mantle are
